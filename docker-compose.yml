@@ -1,0 +1,96 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: web-desa-app
+    restart: unless-stopped
+    environment:
+      DB_HOST: proxysql
+      DB_PORT: 6033
+      DB_NAME: ${MYSQL_DATABASE:-web_desa}
+      DB_USER: ${MYSQL_USER:-desa_user}
+      DB_PASS: ${MYSQL_PASSWORD:-desa_pass_change_me}
+    ports:
+      - "8080:80"
+    volumes:
+      - ./app:/var/www/html
+    depends_on:
+      proxysql:
+        condition: service_healthy
+    networks:
+      - desa_net
+
+  proxysql:
+    image: proxysql/proxysql:2.6.6
+    container_name: web-desa-proxysql
+    restart: unless-stopped
+    volumes:
+      - ./proxysql/proxysql.cnf:/etc/proxysql.cnf:ro
+      - proxysql_data:/var/lib/proxysql
+    ports:
+      - "6033:6033"
+      - "6032:6032"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin -h 127.0.0.1 -P 6032 -u admin -padmin ping >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - desa_net
+
+  db:
+    image: mysql:8.0
+    container_name: web-desa-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_desa_change_me}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-web_desa}
+      MYSQL_USER: ${MYSQL_USER:-desa_user}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-desa_pass_change_me}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - desa_net
+
+  netdata:
+    image: netdata/netdata:stable
+    container_name: web-desa-netdata
+    restart: unless-stopped
+    hostname: web-desa-vm
+    ports:
+      - "19999:19999"
+    cap_add:
+      - SYS_PTRACE
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    volumes:
+      - netdataconfig:/etc/netdata
+      - netdatalib:/var/lib/netdata
+      - netdatacache:/var/cache/netdata
+      - /etc/passwd:/host/etc/passwd:ro
+      - /etc/group:/host/etc/group:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /etc/os-release:/host/etc/os-release:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - desa_net
+
+volumes:
+  mysql_data:
+  proxysql_data:
+  netdataconfig:
+  netdatalib:
+  netdatacache:
+
+networks:
+  desa_net:
+    driver: bridge
